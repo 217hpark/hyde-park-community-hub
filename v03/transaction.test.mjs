@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {TransactionStore} from './transaction.mjs';
+const s=new TransactionStore({left:1});
+const apply=async d=>{if(!d.left)throw Error('Full');d.left--;return {state:d,value:'reserved'}};
+const a={actor:'demo-a',key:'1',payload:{size:1}},b={actor:'demo-b',key:'1',payload:{size:1}};
+const results=await Promise.allSettled([s.execute(a,apply),s.execute(b,apply)]);
+assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+assert.equal(s.snapshot().state.left,0);
+assert.equal(s.snapshot().revision,1);
+assert.deepEqual(await s.execute(a,apply),results[0].value);
+await assert.rejects(s.execute({...a,payload:{size:2}},apply));
+await assert.rejects(s.execute({actor:'demo-a',key:'2',payload:{}},d=>{d.left=99;throw Error('Rollback')}));
+assert.equal(s.snapshot().state.left,0);
+const snap=s.snapshot();snap.state.left=5;assert.equal(s.snapshot().state.left,0);
+console.log('Transaction tests passed');
