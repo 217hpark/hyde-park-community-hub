@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {attendance,depart} from './attendance.mjs';
+const s={"config":{"close":1140},"registrations":[{"id":"R1","day":"d","size":2,"status":"assigned","checkedInAt":700,"groupIds":["G1"]},{"id":"R2","day":"d","size":1,"status":"checked-in","checkedInAt":720,"groupIds":[]}],"groups":[{"id":"G1","plan":[{"end":800}]}]};
+assert.equal(attendance(s,'d',730).present,3);
+assert.equal(attendance(s,'d',710).present,2);
+assert.throws(()=>depart(s,'R1',799));
+const n=depart(s,'R1',800);
+assert.equal(attendance(n,'d',800).present,1);
+assert.equal(attendance(n,'d',800).departed,2);
+assert.equal(s.registrations[0].status,'assigned');
+assert.throws(()=>depart(n,'R1',801));
+assert.throws(()=>depart(s,'R2',719));
+assert.equal(attendance(depart(s,'R2',730),'d',730).present,2);
