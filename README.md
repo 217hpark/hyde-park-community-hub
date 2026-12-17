@@ -1,5 +1,17 @@
 # Hyde Park Community Hub
 
+## Meeting walkthrough
+
+Start the populated meeting demo in its own terminal. It uses a fresh temporary SQLite database and three fictional golfers. The existing reservation database stays available on its original port.
+
+```sh
+python3 -m v03.backend.meeting --port 8082
+```
+
+Open the [event hub](http://127.0.0.1:8082/v03/guest.html#home), [leaderboard](http://127.0.0.1:8082/v03/guest.html#leaderboard), [passport](http://127.0.0.1:8082/v03/guest.html#passport), or [rewards and draw](http://127.0.0.1:8082/v03/guest.html#rewards). The home shows current leaders and announcements. The standings use yards for Longest Drive and inches for Nearest to the Pin. A guest can explore a labelled sample passport before reserving. After registration, the passport route shows that party’s individual stamps and reward progress. Existing passes use their original browser and preview port.
+
+The [staff station](http://127.0.0.1:8082/v03/admin.html#station) uses the temporary staff credential. A verified score updates both the guest leaderboard and the [live display](http://127.0.0.1:8082/v03/display.html). The meeting fixture runs genuine booking, stamp, score, award and draw commands. The opening scores are 248.5 yards and 9 inches. Stop with Control-C to discard this rehearsal.
+
 ## Restricted event preview
 
 Use the `v0.3-reservation-engine` branch, Python 3.11+ with SQLite, and Node 20+ on PATH. The server runs locally with fictional guests. All four pages use the same database. The demo needs no cloud account or runtime package installation.

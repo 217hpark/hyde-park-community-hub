@@ -73,3 +73,24 @@ The checkout and remote both resolved to `217hpark/hyde-park-community-hub` on `
 - **Accessibility.** Guest phone, staff tablet, kiosk and display contexts checked horizontal overflow, associated input labels, document language and heading count. Keyboard entry reached the navigation. axe-core returned zero WCAG 2/2.1 A/AA rule violations in the six scanned screen states. Physical devices, screen-reader usability and peak event load still need an on-site rehearsal.
 - **Preview.** Follow the [local preview instructions](../README.md). The four URLs share one loopback server. The documented private SSH forwarding path requires an existing authorized SSH connection and was not exercised on physical devices.
 - **Owner decisions and next milestone.** The restricted demo runs with sample hours, stage lengths, room counts, queue targets and prize rules. Before real registration, confirm room availability and occupancy, event staffing/hours, rewards and draw terms, production staff identity, retention, and coordination with paid bookings and door access. Next, rehearse with venue devices and a staff lead. A physical early departure while rooms are still reserved requires an operational exception workflow. No paid provisioning or public deployment took place.
+
+## Verified checkpoint — Community Hub meeting experience (2026-12-17)
+
+Compared the checked-in V0.2 `index.html` with the original at `92c9507`. Their contents are identical. The prior V0.3 guest screen primarily surfaced a reservation form or an active pass. The public display and the staff server commands already existed. This change restores the missing guest entry points and a populated presentation.
+
+| Original flow | Current shared demo |
+| --- | --- |
+| Guest Hub and early registration | Event hub, announcements, leading scores, facility facts and a dedicated My Visit route. Two-hour arrival windows and post-check-in tee choices follow V0.3 requirements. |
+| My Pass, missions, progress and collection | Direct My Passport and Rewards & Draw routes, individual six-stamp progress bars, earned/issued status, opt-in entries and winners. Visitors can inspect a labelled sample without receiving another party’s credentials. |
+| Kiosk and walk-in | Private pass check-in, with a link to the staff-authorized walk-in desk. |
+| Activity & reward station | Authenticated staff station for verification, score entry and rewards. |
+| Admin, announcements and export | Shared registration and room desk, draw, announcements and a downloadable fictional register with seven operational fields. |
+| Live display and competitions | Guest and TV views share one standings renderer. It ranks best verified drive in yards and nearest to the pin in inches, handles equal ranks and identifies your own passports on the guest view. |
+| Populated meeting records and reset | Optional disposable meeting server seeds three fictional golfers, two standings, a reward, a winner and an announcement via the service commands. Starting a fresh rehearsal is isolated from other reservations. |
+
+Original name/email collection, marketing opt-in and contact exports are outside the current anonymous preview. Reminder delivery, offline operation, production booking/app integration and approved prize terms remain future work. Reusable guest navigation now has six directly linkable destinations.
+
+- Changed `guest.html`, `shared-demo.mjs`, `event-views.mjs`, `demo.css`, `backend/meeting.py`, `backend/test_operations.py`, `e2e/preview.mjs`, README and backend design.
+- Executed `HP_NODE=/opt/homebrew/opt/node@20/bin/node python3 -W error::ResourceWarning -m unittest discover -s v03/backend -v` (16 passed) and `/opt/homebrew/opt/node@20/bin/node --test v03/*.test.mjs` (7 files passed).
+- Executed `node v03/e2e/preview.mjs` using local Chrome and axe-core. Verified guests can browse without a pass, registration opens the correct private pass, both challenge units round-trip through the staff station, the two boards synchronize, and the existing reservation and checkout flows work. The CSV export was downloaded and checked for the operational header, the booked party and absence of its bearer. An initial accessibility run caught insufficient contrast on the leading-score labels. After darkening those labels, the full browser suite passed with axe-core enabled. The populated meeting URL was also opened in the in-app browser and showed three ranked golfers per event.
+- Preview and owner decisions: [README meeting instructions](../README.md). The reversible meeting dataset and sample passport are fictional. Production consent, rewards and official rules need owner approval before any launch. Next milestone is a guest/staff walkthrough on venue devices.

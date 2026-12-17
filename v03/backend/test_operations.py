@@ -122,6 +122,18 @@ class OperationsTests(unittest.TestCase):
         self.assertNotIn(token, json.dumps(public))
         self.assertEqual(self.hub.guest_snapshot(rid, token)["registration"]["people"][0]["reward"], True)
 
+    def test_populated_meeting_has_ranked_scores_and_one_winner(self):
+        from v03.backend.meeting import populate
+        populate(self.hub, self.staff)
+        board = self.hub.display()
+        drive = [row for row in board["scores"] if row["activity"] == "Longest Drive"]
+        pin = [row for row in board["scores"] if row["activity"] == "Nearest to the Pin"]
+        self.assertEqual([row["distance"] for row in drive], [248.5, 236, 221])
+        self.assertEqual([round(row["distance"] * 36) for row in pin], [9, 18, 32])
+        self.assertEqual(board["winners"], [drive[0]["person"]])
+        self.assertEqual(len(board["announcements"]), 1)
+        self.assertNotIn("guestToken", json.dumps(board))
+
     def test_backup_restores_event_passes_and_retries(self):
         first = self.register()
         backup = self.path.with_name("backup.sqlite3")

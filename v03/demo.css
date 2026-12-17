@@ -12,3 +12,25 @@ button{background:#39734f}
 header{background:#14251b}
 details input[readonly]{font-family:monospace}
 @media(max-width:540px){header{align-items:flex-start;flex-direction:column}header a{min-height:44px}header nav{gap:0 1rem}main{grid-template-columns:minmax(0,1fr)}}
+.guest-menu{display:flex;flex-wrap:wrap;gap:.3rem .65rem;border-bottom:1px solid var(--line);padding:.25rem 0 .6rem}
+.guest-menu a,.station-link{display:inline-flex;min-height:44px;align-items:center;font-weight:650;text-decoration:none;padding:.4rem .65rem;border-radius:8px}
+.guest-menu a[aria-current=page]{background:#14251b;color:#fff}
+.hub-links,.boards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.hub-link{display:grid;align-content:start;gap:.4rem;padding:1.1rem;background:white;border:1px solid var(--line);border-radius:14px;text-decoration:none}
+.hub-link:hover,.hub-link:focus-visible{border-color:#43815c;background:#edf4ef}
+.hub-link strong{display:flex;justify-content:space-between;gap:.3rem;color:#14251b}
+.hub-link strong span{color:#43815c}
+.scoreboard{border-top:5px solid #43815c}.scoreboard th,.scoreboard td{padding:.5rem .35rem}.scoreboard td:last-child{text-align:right;font-weight:700}
+.stamp-progress{display:block;width:100%;height:.7rem;margin:.6rem 0 1rem;accent-color:#39734f}
+.journey-steps{padding-left:1.5rem}.journey-steps li{padding:.25rem}
+@media(max-width:610px){.boards{grid-template-columns:1fr}.guest-menu{gap:.1rem .25rem}.hub-link{padding:.9rem}}
+@media(max-width:370px){.hub-links{grid-template-columns:1fr}}
+body[data-role=guest] header{flex-direction:row;align-items:center}body[data-role=guest] header>strong{color:#a4c9ae;font-size:.85rem}
+body[data-role=guest] footer nav{display:flex;flex-wrap:wrap;justify-content:center;gap:.2rem 1rem}
+footer nav a{display:inline-flex;min-height:44px;align-items:center}
+.leading-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-bottom:1rem}
+.leading-pair>div{display:grid;padding:.8rem;border-radius:.7rem;background:#e7efe8}
+.leading-pair small{color:#395441}
+.leading-pair strong{font-size:clamp(1.3rem,4vw,2rem);font-variant-numeric:tabular-nums}
+.leading-pair span{font-size:.8rem}.scoreboard tbody tr:first-child{background:#edf4ef}
+@media(max-width:540px){.guest-menu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}.guest-menu a{justify-content:center;text-align:center;font-size:.82rem;padding:.25rem}}

@@ -51,6 +51,7 @@ async function submit(p,name,path,status=200) {
   assert.equal((await response).status(),status);
 }
 async function register(p,{window='2027-01-16|660',size=1,mode='private'}={}) {
+  await p.getByRole('link',{name:'My visit',exact:true}).click();
   const f=form(p,'register');
   await f.locator('[name=window]').selectOption(window);
   await f.locator('[name=size]').selectOption(String(size));
@@ -97,6 +98,17 @@ try {
   await guest.keyboard.press('Tab');
   assert.ok(await guest.locator('nav a:focus').count());
   if(process.env.HP_SCREEN_DIR)await guest.screenshot({path:join(process.env.HP_SCREEN_DIR,'guest.png')});
+  const menu=guest.getByRole('navigation',{name:'Community Hub'});
+  await menu.getByRole('link',{name:'My passport'}).click();
+  await guest.getByRole('heading',{name:'Sample passport'}).waitFor();
+  await layout(guest);
+  await menu.getByRole('link',{name:'Leaderboard'}).click();
+  await guest.getByRole('heading',{name:'Longest Drive'}).waitFor();
+  await guest.getByRole('heading',{name:'Nearest to the Pin'}).waitFor();
+  await menu.getByRole('link',{name:'Rewards & draw'}).click();
+  await guest.getByRole('heading',{name:'Completion reward',exact:true}).waitFor();
+  await menu.getByRole('link',{name:'First visit guide'}).click();
+  await guest.getByRole('heading',{name:'Access the facility'}).waitFor();
   await form(admin,'staff-login').locator('input').fill('invalid-local-token');
   await form(admin,'staff-login').locator('button').click();
   await admin.getByText('Valid staff authorization is required').waitFor();
@@ -129,6 +141,14 @@ try {
   await peer.getByText('cancelled',{exact:true}).waitFor();
   await admin.getByText('cancelled',{exact:true}).waitFor();
   assert.equal(await admin.locator('section').filter({has:admin.getByRole('heading',{name:'Room schedule'})}).locator('tbody tr').count(),3);
+  const exported=admin.waitForEvent('download');
+  await admin.getByRole('button',{name:'Export fictional guest register (CSV)'}).click();
+  const download=await exported;
+  const csv=await readFile(await download.path(),'utf8');
+  assert.equal(download.suggestedFilename(),'hyde-park-fictional-register.csv');
+  assert.equal(csv.split('\r\n')[0],'id,day,windowStart,size,preference,source,status');
+  assert.ok(csv.includes(rid+',2027-01-16,660,1,social,advance,assigned'));
+  assert.ok(!csv.includes(code.split('.')[1]));
   const party=admin.locator('[data-registration="'+rid+'"]');
   for(const mission of ['Booking','Access','Warm Up','Par 5','Longest Drive','Nearest to the Pin']){
     await party.locator('[data-action=stamp][data-mission="'+mission+'"]').first().click();
@@ -137,16 +157,34 @@ try {
   await guest.getByText('6/6',{exact:true}).waitFor();
   await guest.locator('[data-action=enter-draw]').click();
   await guest.getByText(/· Entered/).waitFor();
+  await admin.getByRole('link',{name:'Open activity & reward station'}).click();
+  await admin.getByRole('heading',{name:'Activity & reward station'}).waitFor();
   await form(admin,'score').locator('[name=distance]').fill('201');
   await submit(admin,'score','/api/v1/staff/score');
-  await display.getByText(rid+'-P1 · 201 yd').waitFor();
+  await display.getByRole('cell',{name:'201 yd'}).waitFor();
+  await form(admin,'score').locator('[name=activity]').selectOption('Nearest to the Pin');
+  await form(admin,'score').getByLabel('Distance (inches)').fill('18');
+  await submit(admin,'score','/api/v1/staff/score');
+  await menu.getByRole('link',{name:'Leaderboard'}).click();
+  await guest.getByRole('cell',{name:'201 yd'}).waitFor();
+  await guest.getByRole('cell',{name:'18 in'}).waitFor();
+  await layout(guest);
+  await menu.getByRole('link',{name:'Rewards & draw'}).click();
   await submit(admin,'reward','/api/v1/staff/reward');
   await guest.getByText(/Reward issued/).waitFor();
   await form(admin,'announce').locator('input').fill('Fictional rounds are ready.');
   await submit(admin,'announce','/api/v1/staff/announce');
   await display.getByText('Fictional rounds are ready.').waitFor();
+  await menu.getByRole('link',{name:'Event hub'}).click();
+  await guest.getByRole('heading',{name:'Leading scores'}).waitFor();
+  await guest.getByText('Fictional rounds are ready.').waitFor();
+  await guest.getByText('201 yd',{exact:true}).waitFor();
+  await menu.getByRole('link',{name:'Rewards & draw'}).click();
   await admin.locator('[data-action=draw]').click();
-  await display.getByText(rid+'-P1',{exact:true}).waitFor();
+  await display.getByRole('listitem').filter({hasText:rid+'-P1'}).waitFor();
+  await guest.getByRole('listitem').filter({hasText:rid+'-P1'}).waitFor();
+  await menu.getByRole('link',{name:'My passport'}).click();
+  await admin.getByRole('link',{name:'Return to the arrival desk'}).click();
   await clock(admin,780);
   await party.locator('[data-action=checkout]').click();
   await guest.getByText('Visit summary').waitFor();
@@ -170,6 +208,7 @@ try {
   const book=p=>apiPost(p,'/api/v1/registrations',arrival,{'X-Client-ID':randomUUID()});
   for(let i=0;i<3;i++)assert.equal((await book(guest)).status(),201);
   const finalGuests=[await page('guest',390,844),await page('guest',390,844)];
+  for(const p of finalGuests)await p.getByRole('link',{name:'My visit',exact:true}).click();
   for(const p of finalGuests)await form(p,'register').locator('[name=window]').selectOption('2027-01-17|660');
   const finalResponses=Promise.all(finalGuests.map(p=>p.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/registrations'))));
   await Promise.all(finalGuests.map(p=>form(p,'register').locator('button').click()));
@@ -181,6 +220,7 @@ try {
   await admin.getByText('Use this pass on another device').click();
   const transfer=await admin.locator('details input[readonly]').inputValue();
   const walk=await page('guest',390,844);
+  await walk.getByRole('link',{name:'My passport',exact:true}).click();
   await form(walk,'restore').locator('input').fill(transfer);
   await form(walk,'restore').locator('button').click();
   await walk.getByText('Live tee sheet',{exact:true}).waitFor();
@@ -193,6 +233,7 @@ try {
     assert.equal(response.status(),201);
     await route.abort('failed');
   },{times:1});
+  await retry.getByRole('link',{name:'My visit',exact:true}).click();
   await form(retry,'register').locator('[name=window]').selectOption('2027-01-17|780');
   await form(retry,'register').locator('button').click();
   await retry.getByRole('status').filter({hasText:'fetch'}).waitFor();
@@ -202,7 +243,7 @@ try {
   assert.equal((await read()).registrations.length,countBefore+1);
   assert.deepEqual(errors,[]);
   console.log('Lost registration response retried from the browser without duplicating the party.');
-  if(axe)console.log('axe-core WCAG A/AA rules passed on six preview screen states.');
+  if(axe)console.log('axe-core WCAG A/AA rules passed on the guest hub, sample and live passes, populated leaderboard, admin, kiosk and display.');
   console.log('Last advance credit race and walk-in pass transfer passed. No browser page errors.');
 } finally {
   if(browser)await browser.close();
