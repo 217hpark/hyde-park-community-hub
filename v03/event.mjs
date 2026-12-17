@@ -16,14 +16,15 @@ export function windowUsage(s,day,windowStart){
  const advance=credits('advance'),walkIn=credits('walk-in'),guests=active.reduce((a,r)=>a+r.size,0);
  return {advance,walkIn,guests,advanceLeft:Math.max(0,q.advance-advance),walkInLeft:Math.max(0,q.walkIn-walkIn),guestsLeft:Math.max(0,s.config.guestLimit-guests)};
 }
-export function register(s,{day,windowStart,size,preference,source='advance',splitConsent=false,label='Demo guest'}){
+export function register(s,{day,windowStart,size,preference,source='advance',splitConsent=false,label='Demo guest',estimatedArrival=null}){
  const c=s.config;
  if(!c.days.includes(day)||!c.arrivalStarts.includes(windowStart)||!integer(size)||size<1||size>8||!['private','social','flexible'].includes(preference)||!['advance','walk-in'].includes(source))fail('Invalid registration');
+ if(estimatedArrival!==null&&(!integer(estimatedArrival)||estimatedArrival<windowStart||estimatedArrival>=windowStart+c.windowMinutes))fail('Estimated arrival must be inside your arrival window');
  if(size>c.maxGroup&&!splitConsent)fail('Larger parties must agree to split');
  const credits=Math.ceil(size/c.maxGroup),u=windowUsage(s,day,windowStart);
  if(credits>(source==='advance'?u.advanceLeft:u.walkInLeft)||size>u.guestsLeft)fail('Arrival window capacity reached');
  const n=copy(s),id='R'+n.nextId++;
- n.registrations.push({id,day,windowStart,size,preference,source,splitConsent,label:String(label).slice(0,60),credits,status:'registered',checkedInAt:null,groupIds:[],people:Array.from({length:size},(_,i)=>({id:id+'-P'+(i+1),stamps:[]}))});
+ n.registrations.push({id,day,windowStart,estimatedArrival,size,preference,source,splitConsent,label:String(label).slice(0,60),credits,status:'registered',checkedInAt:null,groupIds:[],people:Array.from({length:size},(_,i)=>({id:id+'-P'+(i+1),stamps:[]}))});
  return {state:n,id};
 }
 function getReg(s,id){return s.registrations.find(r=>r.id===id)||fail('Registration not found')}
@@ -32,6 +33,36 @@ export function checkIn(s,id,now){
  if(r.status!=='registered')fail('Registration is not awaiting check-in');
  if(!integer(now)||now<r.windowStart||now>=r.windowStart+s.config.windowMinutes)fail('Check-in is outside the arrival window; ask staff for assistance');
  const n=copy(s),rr=getReg(n,id);rr.status='checked-in';rr.checkedInAt=now;return n;
+}
+// Staff may move a late, still-registered party only into an active window with spare capacity.
+export function lateCheckIn(s,id,now){
+ const r=getReg(s,id),c=s.config;
+ if(r.status!=='registered'||!integer(now)||now<r.windowStart+c.windowMinutes)fail('Only late, unarrived parties can use this action');
+ const target=c.arrivalStarts.find(w=>w<=now&&now<w+c.windowMinutes);
+ if(target===undefined)fail('No active arrival window; offer another visit');
+ const u=windowUsage(s,r.day,target);
+ if(r.credits>(r.source==='advance'?u.advanceLeft:u.walkInLeft)||r.size>u.guestsLeft)fail('Current arrival window is full; offer another visit');
+ const n=copy(s),rr=getReg(n,id);
+ rr.originalWindowStart=rr.originalWindowStart??rr.windowStart;rr.windowStart=target;rr.estimatedArrival=null;
+ const checked=checkIn(n,id,now);
+ if(!teeOptions(checked,id,now,{includeLater:true}).length)fail('No feasible remaining journey; offer another visit');
+ return checked;
+}
+// A planner draft is never applied over existing registrations, even cancelled ones.
+export function applyConfig(s,config){
+ if(s.registrations.length||s.groups.length)fail('Reset fictional registrations before applying new event settings');
+ return createState(config);
+}
+// Forecast estimated arrival counts, keeping flexible arrivals separate rather than guessing.
+export function arrivalForecast(s,day,windowStart){
+ if(!s.config.days.includes(day)||!s.config.arrivalStarts.includes(windowStart))fail('Invalid forecast window');
+ const buckets=Array.from({length:Math.ceil(s.config.windowMinutes/30)},(_,i)=>({start:windowStart+i*30,guests:0,parties:0}));
+ let flexibleGuests=0,flexibleParties=0;
+ for(const r of s.registrations.filter(r=>r.day===day&&r.windowStart===windowStart&&r.status==='registered')){
+  if(r.estimatedArrival==null){flexibleGuests+=r.size;flexibleParties++;continue}
+  const b=buckets[Math.floor((r.estimatedArrival-windowStart)/30)];if(b){b.guests+=r.size;b.parties++}
+ }
+ return {buckets,flexibleGuests,flexibleParties};
 }
 function modes(r){return r.preference==='flexible'?['private','social']:[r.preference]}
 function reservationsForDay(s,day){return s.groups.filter(g=>g.day===day).flatMap(g=>g.plan)}
