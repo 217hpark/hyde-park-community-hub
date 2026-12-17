@@ -1,5 +1,9 @@
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS released_windows (
+  day TEXT NOT NULL, start INTEGER NOT NULL, PRIMARY KEY(day, start)
+);
+
 CREATE TABLE IF NOT EXISTS event_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   config_json TEXT NOT NULL,
@@ -23,6 +27,10 @@ CREATE TABLE IF NOT EXISTS registrations (
   checked_in_at INTEGER,
   departed_at INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS moved_arrivals (
+  registration_id TEXT PRIMARY KEY REFERENCES registrations(id), original_start INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS participants (
@@ -62,6 +70,22 @@ CREATE TABLE IF NOT EXISTS room_reservations (
 CREATE INDEX IF NOT EXISTS room_reservations_lookup
 ON room_reservations(day, room, start, end);
 
+CREATE UNIQUE INDEX IF NOT EXISTS participant_one_group ON group_members(participant_id);
+CREATE TABLE IF NOT EXISTS service_keys (purpose TEXT PRIMARY KEY, value BLOB NOT NULL);
+
+CREATE TABLE IF NOT EXISTS scores (
+  person TEXT REFERENCES participants(id), activity TEXT, distance REAL NOT NULL CHECK(distance >= 0),
+  PRIMARY KEY(person, activity)
+);
+CREATE TABLE IF NOT EXISTS rewards (
+  person TEXT PRIMARY KEY REFERENCES participants(id), issued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS draw_entries (person TEXT PRIMARY KEY REFERENCES participants(id));
+CREATE TABLE IF NOT EXISTS draw_winners (
+  number INTEGER PRIMARY KEY, person TEXT UNIQUE REFERENCES draw_entries(person), drawn_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY, message TEXT NOT NULL);
+
 CREATE TRIGGER IF NOT EXISTS room_reservations_no_overlap
 BEFORE INSERT ON room_reservations
 WHEN EXISTS (
@@ -74,6 +98,15 @@ WHEN EXISTS (
 BEGIN
   SELECT RAISE(ABORT, 'room reservation overlap');
 END;
+
+CREATE TRIGGER IF NOT EXISTS room_reservations_no_overlap_update
+BEFORE UPDATE OF day, room, start, end ON room_reservations
+WHEN EXISTS (
+  SELECT 1 FROM room_reservations existing
+  WHERE existing.id != OLD.id AND existing.day = NEW.day AND existing.room = NEW.room
+    AND existing.start < NEW.end AND NEW.start < existing.end
+)
+BEGIN SELECT RAISE(ABORT, 'room reservation overlap'); END;
 
 CREATE TABLE IF NOT EXISTS idempotency (
   actor TEXT NOT NULL,
@@ -93,3 +126,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   target TEXT,
   detail_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TRIGGER IF NOT EXISTS audit_log_keep_update BEFORE UPDATE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_log_keep_delete BEFORE DELETE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;

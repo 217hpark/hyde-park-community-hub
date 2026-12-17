@@ -10,10 +10,32 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .app import ApiError, ReservationService
+from .activities import activity_command
 
 
 class CommunityHubHandler(SimpleHTTPRequestHandler):
     service: ReservationService
+    assets = {"/v03/" + name for name in ("guest.html", "admin.html", "kiosk.html", "display.html", "demo.css",
+                                           "Montserrat.ttf", "Montserrat-OFL.txt", "shared-demo.mjs", "staff-operations.mjs", "event-views.mjs",
+                                           "engine.mjs", "event.mjs", "planner.mjs", "attendance.mjs")}
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        port = self.server.server_port
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin")
+        if host not in allowed or (origin is not None and origin != "http://" + host):
+            self.send_error(403, "Use the local preview address")
+            return False
+        return True
+
+    def send_head(self):
+        if urlparse(self.path).path not in self.assets:
+            self.send_error(404, "Resource unavailable")
+            return None
+        return super().send_head()
 
     def __init__(self, *args, directory: str | None = None, **kwargs):
         root = str(Path(__file__).resolve().parents[2])
@@ -33,6 +55,8 @@ class CommunityHubHandler(SimpleHTTPRequestHandler):
                 return self._send(HTTPStatus.OK, {"ok": True, "service": "hyde-park-community-hub"})
             if path == "/api/v1/config":
                 return self._send(HTTPStatus.OK, self.service.public_config())
+            if path == "/api/v1/display":
+                return self._send(200, self.service.display())
             if path == "/api/v1/staff/snapshot":
                 return self._send(HTTPStatus.OK, self.service.staff_snapshot(self._bearer()))
             parts = [part for part in path.split("/") if part]
@@ -60,6 +84,21 @@ class CommunityHubHandler(SimpleHTTPRequestHandler):
         try:
             payload = self._body()
             key = self.headers.get("Idempotency-Key", "")
+            fields = {
+                "walk-in": {"size", "preference", "splitConsent"}, "late-check-in": {"id"},
+                "release": {"windowStart"}, "no-shows": set(),
+                "settings": {"open", "close", "roomCounts", "stageMinutes", "orientation", "waitTarget",
+                             "transition", "utilization", "advanceShare", "guestLimit"},
+            }
+            operation = path.removeprefix("/api/v1/staff/")
+            event_fields = {"score": {"person", "activity", "distance"}, "reward": {"person"},
+                            "draw": set(), "announce": {"message"}}
+            if path.startswith("/api/v1/staff/") and operation in event_fields:
+                self._fields(payload, event_fields[operation])
+                return self._send(200, activity_command(self.service, self._bearer(), operation, key, payload))
+            if path.startswith("/api/v1/staff/") and operation in fields:
+                self._fields(payload, fields[operation])
+                return self._send(200, self.service.staff_operation(self._bearer(), key, operation, payload))
             if path == "/api/v1/registrations":
                 self._fields(payload, {"day", "windowStart", "estimatedArrival", "size", "preference", "splitConsent"})
                 result = self.service.register(self.headers.get("X-Client-ID", ""), key, payload)
@@ -90,6 +129,9 @@ class CommunityHubHandler(SimpleHTTPRequestHandler):
                         guest_token=None if staff else token,
                         staff_token=token if staff else None,
                     )
+                elif action == "enter-draw":
+                    self._fields(payload, {"person"})
+                    result = activity_command(self.service, token, action, key, payload, registration_id)
                 elif action == "cancel":
                     self._fields(payload, set())
                     result = self.service.cancel(registration_id, token or "", key)
@@ -99,6 +141,7 @@ class CommunityHubHandler(SimpleHTTPRequestHandler):
             if len(parts) == 6 and parts[:3] == ["api", "v1", "staff"] and parts[3] == "registrations":
                 registration_id, action = parts[4], parts[5]
                 token = self._bearer() or ""
+                self.service._staff(token)
                 if action == "check-in":
                     self._fields(payload, set())
                     result = self.service.check_in(registration_id, None, key, staff_token=token)
@@ -120,11 +163,12 @@ class CommunityHubHandler(SimpleHTTPRequestHandler):
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": {"code": "internal_error", "message": "Unexpected server error"}})
 
     def log_message(self, format: str, *args) -> None:
-        print(f"{self.address_string()} - {format % args}")
+        # Keep guest credentials and query strings out of request logs.
+        pass
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
-        if length > 65536:
+        if not 0 <= length <= 65536:
             raise ApiError(413, "payload_too_large", "Request body is too large")
         raw = self.rfile.read(length)
         value = json.loads(raw or b"{}")
@@ -156,13 +200,15 @@ class CommunityHubHandler(SimpleHTTPRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Hyde Park Community Hub local transactional demo")
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="127.0.0.1", choices=["127.0.0.1", "localhost"])
     parser.add_argument("--port", default=8080, type=int)
     parser.add_argument("--database", default=str(Path(__file__).resolve().parents[1] / "community-hub.sqlite3"))
     args = parser.parse_args()
+    os.umask(0o077)
     staff_token = os.environ.get("HP_DEMO_STAFF_TOKEN") or secrets.token_urlsafe(18)
     CommunityHubHandler.service = ReservationService(args.database, staff_token)
-    print(f"Local staff token: {staff_token}")
+    if not os.environ.get("HP_DEMO_STAFF_TOKEN"):
+        print(f"Local staff token: {staff_token}")
     print(f"Guest: http://{args.host}:{args.port}/v03/guest.html")
     print(f"Admin: http://{args.host}:{args.port}/v03/admin.html")
     ThreadingHTTPServer((args.host, args.port), CommunityHubHandler).serve_forever()

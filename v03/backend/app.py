@@ -7,6 +7,9 @@ import json
 import math
 import secrets
 import sqlite3
+import os
+import subprocess
+from .activities import board
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Callable
@@ -70,7 +73,6 @@ class ReservationService:
     def __init__(self, database: str | Path, staff_token: str, config: dict[str, Any] | None = None):
         self.database = str(database)
         self.staff_token_hash = _hash(staff_token)
-        self.guest_token_secret = bytes.fromhex(self.staff_token_hash)
         self.config = json.loads(json.dumps(config or DEFAULT_CONFIG))
         self._initialize()
 
@@ -86,6 +88,8 @@ class ReservationService:
         with closing(self._connect()) as db:
             db.executescript(schema)
             db.execute("PRAGMA journal_mode = WAL")
+            db.execute("INSERT OR IGNORE INTO service_keys VALUES ('guest', ?)", (secrets.token_bytes(32),))
+            self.guest_token_secret = db.execute("SELECT value FROM service_keys WHERE purpose='guest'").fetchone()[0]
             db.execute(
                 "INSERT OR IGNORE INTO event_state(id, config_json, current_day, current_minute) VALUES(1, ?, ?, ?)",
                 (_json(self.config), self.config["days"][0], self.config["open"]),
@@ -127,11 +131,14 @@ class ReservationService:
         target: str | None,
         payload: dict[str, Any],
         apply: Callable[[sqlite3.Connection], dict[str, Any]],
+        guest_token: str | None = None,
     ) -> dict[str, Any]:
         if not actor or not key or len(key) > 128:
             raise ApiError(400, "invalid_command", "Actor and Idempotency-Key are required")
-        fingerprint = _hash(_json(payload))
+        fingerprint = _hash(_json([action, target, payload]))
         with self._write() as db:
+            if actor.startswith("guest:"):
+                self._guest(db, actor.removeprefix("guest:"), guest_token)
             prior = db.execute(
                 "SELECT payload_hash, response_json FROM idempotency WHERE actor = ? AND command_key = ?",
                 (actor, key),
@@ -140,16 +147,19 @@ class ReservationService:
                 if prior["payload_hash"] != fingerprint:
                     raise ApiError(409, "idempotency_mismatch", "Idempotency-Key was reused with a different payload")
                 restored = json.loads(prior["response_json"])
-                if action == "registration.create":
+                if action in {"registration.create", "walk-in"}:
                     restored["guestToken"] = self._guest_token(actor, key)
                 return restored
             response = apply(db)
             revision = db.execute("SELECT revision FROM event_state WHERE id = 1").fetchone()[0] + 1
             db.execute("UPDATE event_state SET revision = ? WHERE id = 1", (revision,))
             response = {**response, "revision": revision}
+            _, event_day, event_minute, _ = self._event(db)
             db.execute(
                 "INSERT INTO audit_log(actor, role, action, target, detail_json) VALUES(?, ?, ?, ?, ?)",
-                (actor, role, action, target, _json({"payloadHash": fingerprint})),
+                (actor, role, action, target or response.get("registration", {}).get("id"),
+                 _json({"eventDay": event_day, "eventMinute": event_minute, **{k: payload[k] for k in ("optionKey", "splitConsent", "preference", "mission") if k in payload},
+                        "payloadHash": fingerprint})),
             )
             stored_response = {name: value for name, value in response.items() if name != "guestToken"}
             db.execute(
@@ -159,7 +169,7 @@ class ReservationService:
             return response
 
     def _guest_token(self, actor: str, key: str) -> str:
-        digest = hmac.new(self.guest_token_secret, f"{actor}:{key}".encode("utf-8"), hashlib.sha256).digest()
+        digest = hmac.new(self.guest_token_secret, _json([actor, key]).encode(), hashlib.sha256).digest()
         return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
     def set_clock(self, staff_token: str, key: str, day: str, minute: int) -> dict[str, Any]:
@@ -181,7 +191,7 @@ class ReservationService:
         actor = f"anonymous:{client_id}"
 
         def apply(db: sqlite3.Connection) -> dict[str, Any]:
-            config, _, _, _ = self._event(db)
+            config, event_day, now, _ = self._event(db)
             day = payload.get("day")
             window = payload.get("windowStart")
             size = payload.get("size")
@@ -190,7 +200,11 @@ class ReservationService:
             estimate = payload.get("estimatedArrival")
             if day not in config["days"] or window not in config["arrivalStarts"]:
                 raise ApiError(400, "invalid_window", "Choose a configured event arrival window")
-            if not isinstance(size, int) or not 1 <= size <= 8 or preference not in {"private", "social", "flexible"}:
+            if day < event_day or (day == event_day and now >= window + config["windowMinutes"]):
+                raise ApiError(409, "expired", "Choose a current or future arrival window")
+            if db.execute("SELECT 1 FROM released_windows WHERE day=? AND start=?", (day, window)).fetchone():
+                raise ApiError(409, "closed", "Advance registration has closed for this window")
+            if type(size) is not int or not 1 <= size <= 8 or preference not in ("private", "social", "flexible"):
                 raise ApiError(400, "invalid_registration", "Party size or playing preference is invalid")
             if size > config["maxGroup"] and not split:
                 raise ApiError(400, "split_consent_required", "Larger parties must agree before being split")
@@ -198,8 +212,8 @@ class ReservationService:
                 raise ApiError(400, "invalid_arrival_estimate", "Estimated arrival must be inside the arrival window")
             credits = math.ceil(size / config["maxGroup"])
             used = db.execute(
-                "SELECT COALESCE(SUM(credits), 0), COALESCE(SUM(size), 0) FROM registrations "
-                "WHERE day = ? AND window_start = ? AND source = 'advance' AND status NOT IN ('cancelled', 'no-show')",
+                "SELECT COALESCE(SUM(CASE WHEN source='advance' THEN credits ELSE 0 END), 0), COALESCE(SUM(size), 0) FROM registrations "
+                "WHERE day = ? AND window_start = ? AND status NOT IN ('cancelled', 'no-show')",
                 (day, window),
             ).fetchone()
             cap = _capacity(config)
@@ -248,10 +262,11 @@ class ReservationService:
             db.execute("UPDATE registrations SET status = 'checked-in', checked_in_at = ? WHERE id = ?", (now, registration_id))
             return {"registration": self._registration(db, registration_id)}
 
-        return self._command(actor, role, key, "registration.check-in", registration_id, payload, apply)
+        return self._command(actor, role, key, "registration.check-in", registration_id, payload, apply, guest_token)
 
     def tee_options(self, registration_id: str, guest_token: str | None = None, staff_token: str | None = None) -> list[dict[str, Any]]:
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
             if staff_token:
                 self._staff(staff_token)
                 row = db.execute("SELECT * FROM registrations WHERE id = ?", (registration_id,)).fetchone()
@@ -318,14 +333,16 @@ class ReservationService:
             db.execute("UPDATE registrations SET status = 'assigned' WHERE id = ?", (registration_id,))
             return {"registration": self._registration(db, registration_id)}
 
-        return self._command(actor, role, key, "tee.confirm", registration_id, payload, apply)
+        return self._command(actor, role, key, "tee.confirm", registration_id, payload, apply, guest_token)
 
     def cancel(self, registration_id: str, guest_token: str, key: str) -> dict[str, Any]:
         payload = {"registrationId": registration_id}
 
         def apply(db: sqlite3.Connection) -> dict[str, Any]:
             row = self._guest(db, registration_id, guest_token)
-            _, _, now, _ = self._event(db)
+            _, day, now, _ = self._event(db)
+            if row["day"] < day or (row["checked_in_at"] is not None and (row["day"] != day or now < row["checked_in_at"])):
+                raise ApiError(409, "outside_visit", "Choose the active visit day and time")
             if row["status"] not in {"registered", "checked-in", "assigned"}:
                 raise ApiError(409, "cancel_unavailable", "This registration cannot be cancelled")
             starts = [item[0] for item in db.execute(
@@ -348,7 +365,7 @@ class ReservationService:
             )
             return {"registration": self._registration(db, registration_id)}
 
-        return self._command(f"guest:{registration_id}", "guest", key, "registration.cancel", registration_id, payload, apply)
+        return self._command(f"guest:{registration_id}", "guest", key, "registration.cancel", registration_id, payload, apply, guest_token)
 
     def stamp(self, staff_token: str, key: str, registration_id: str, participant_id: str, mission: str) -> dict[str, Any]:
         self._staff(staff_token)
@@ -359,7 +376,8 @@ class ReservationService:
             participant = db.execute(
                 "SELECT * FROM participants WHERE id = ? AND registration_id = ?", (participant_id, registration_id)
             ).fetchone()
-            if not registration or not participant or mission not in MISSIONS or registration["status"] not in {"checked-in", "assigned"}:
+            _, day, minute, _ = self._event(db)
+            if not registration or registration["day"] != day or (registration["checked_in_at"] or 0) > minute or not participant or mission not in MISSIONS or registration["status"] not in {"checked-in", "assigned"}:
                 raise ApiError(409, "invalid_passport_action", "Passport action is not available")
             if MISSIONS.index(mission) >= 2 and registration["status"] != "assigned":
                 raise ApiError(409, "tee_time_required", "Assign a tee time before golf activities")
@@ -381,8 +399,8 @@ class ReservationService:
 
         def apply(db: sqlite3.Connection) -> dict[str, Any]:
             row = db.execute("SELECT * FROM registrations WHERE id = ?", (registration_id,)).fetchone()
-            _, _, now, _ = self._event(db)
-            if not row or row["status"] not in {"checked-in", "assigned"}:
+            _, day, now, _ = self._event(db)
+            if not row or row["day"] != day or (row["checked_in_at"] or 0) > now or row["status"] not in {"checked-in", "assigned"}:
                 raise ApiError(409, "checkout_unavailable", "Registration is not currently checked in")
             unfinished = db.execute(
                 "SELECT 1 FROM room_reservations rr JOIN group_members gm ON gm.group_id = rr.group_id "
@@ -396,8 +414,63 @@ class ReservationService:
 
         return self._command("staff", "staff", key, "registration.checkout", registration_id, payload, apply)
 
+    def staff_operation(self, token: str, key: str, action: str, payload: dict) -> dict:
+        self._staff(token)
+
+        def apply(db):
+            config, day, now, _ = self._event(db)
+            registrations = [self._registration(db, r[0]) for r in db.execute("SELECT id FROM registrations ORDER BY rowid")]
+            groups = {}
+            for r in registrations:
+                for group in r["groups"]:
+                    groups[group["id"]] = {**group, "private": group["mode"] == "private",
+                                           "socialConsent": group["mode"] == "social", "members": []}
+            state = {"config": config, "nextId": len(registrations) + 1, "registrations": registrations,
+                     "groups": list(groups.values()), "releasedAdvance": [
+                         {"day": row[0], "windowStart": row[1]} for row in db.execute("SELECT day,start FROM released_windows")]}
+            if action == "late-check-in" and not any(r["id"] == payload.get("id") and r["day"] == day for r in registrations):
+                raise ApiError(409, "wrong_day", "Choose a registration for this event day")
+            if action == "walk-in" and type(payload.get("splitConsent", False)) is not bool:
+                raise ApiError(400, "invalid_consent", "Split consent must be a yes or no choice")
+            try:
+                process = subprocess.run([os.getenv("HP_NODE", "node"), str(Path(__file__).with_name("operations.mjs"))],
+                    input=_json(dict(action=action, state=state, day=day, now=now, input=payload)),
+                    text=True, capture_output=True, check=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                raise ApiError(503, "engine_unavailable", "Staff operations need a working Node runtime on the server")
+            result = json.loads(process.stdout)
+            if "error" in result:
+                raise ApiError(409, "operation_unavailable", result["error"])
+            value = result["value"]
+            if action == "walk-in":
+                r = value["registration"]
+                guest_token = self._guest_token("staff", key)
+                db.execute("INSERT INTO registrations(id,guest_token_hash,day,window_start,estimated_arrival,size,preference,source,"
+                           "split_consent,credits,status,checked_in_at) VALUES (?,?,?,?,?,?,?,'walk-in',?,?,'checked-in',?)",
+                           (r["id"], _hash(guest_token), day, r["windowStart"], now, r["size"], r["preference"],
+                            int(r["splitConsent"]), r["credits"], now))
+                db.executemany("INSERT INTO participants(id,registration_id,ordinal) VALUES (?,?,?)",
+                               [(p["id"], r["id"], i) for i, p in enumerate(r["people"], 1)])
+                return {"registration": self._registration(db, r["id"]), "wait": value["wait"], "guestToken": guest_token}
+            if action == "release":
+                db.execute("INSERT OR IGNORE INTO released_windows VALUES (?,?)", (day, value["windowStart"]))
+            elif action == "no-shows":
+                db.executemany("UPDATE registrations SET status='no-show' WHERE id=?", [(i,) for i in value["ids"]])
+            elif action == "late-check-in":
+                r = value["registration"]
+                db.execute("INSERT OR IGNORE INTO moved_arrivals VALUES (?,?)", (r["id"], r["originalWindowStart"]))
+                db.execute("UPDATE registrations SET window_start=?,estimated_arrival=NULL,status='checked-in',checked_in_at=? WHERE id=?",
+                           (r["windowStart"], now, r["id"]))
+            elif action == "settings":
+                db.execute("UPDATE event_state SET config_json=?,current_minute=? WHERE id=1",
+                           (_json(value["config"]), value["config"]["open"]))
+            return value
+
+        return self._command("staff", "staff", key, action, payload.get("id"), payload, apply)
+
     def guest_snapshot(self, registration_id: str, guest_token: str) -> dict[str, Any]:
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
             self._guest(db, registration_id, guest_token)
             config, day, now, revision = self._event(db)
             return {
@@ -415,6 +488,7 @@ class ReservationService:
     def staff_snapshot(self, staff_token: str) -> dict[str, Any]:
         self._staff(staff_token)
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
             config, day, now, revision = self._event(db)
             registrations = [self._registration(db, row[0]) for row in db.execute("SELECT id FROM registrations ORDER BY created_at, id")]
             groups = [dict(row) for row in db.execute("SELECT * FROM groups ORDER BY day, start, id")]
@@ -427,6 +501,7 @@ class ReservationService:
                 "registrations": registrations,
                 "groups": groups,
                 "roomReservations": reservations,
+                "released": [r[0] for r in db.execute("SELECT start FROM released_windows WHERE day=?", (day,))],
                 "audit": audit,
             }
 
@@ -445,6 +520,9 @@ class ReservationService:
         result["checkedInAt"] = result.pop("checked_in_at")
         result["departedAt"] = result.pop("departed_at")
         result["createdAt"] = result.pop("created_at")
+        previous = db.execute("SELECT original_start FROM moved_arrivals WHERE registration_id=?", (registration_id,)).fetchone()
+        if previous:
+            result["originalWindowStart"] = previous[0]
         result["people"] = [
             {"id": item["id"], "stamps": json.loads(item["stamps_json"])}
             for item in db.execute("SELECT id, stamps_json FROM participants WHERE registration_id = ? ORDER BY ordinal", (registration_id,))
@@ -456,6 +534,9 @@ class ReservationService:
         result["groups"] = []
         for group_id in result["groupIds"]:
             group = dict(db.execute("SELECT id, day, start, size, mode FROM groups WHERE id = ?", (group_id,)).fetchone())
+            group["passports"] = [r[0] for r in db.execute(
+                "SELECT participant_id FROM group_members WHERE group_id=? AND registration_id=? ORDER BY participant_id",
+                (group_id, registration_id))]
             group["plan"] = [
                 dict(item)
                 for item in db.execute(
@@ -464,13 +545,21 @@ class ReservationService:
                 )
             ]
             result["groups"].append(group)
+        for p in result["people"]:
+            p["reward"] = bool(db.execute("SELECT 1 FROM rewards WHERE person=?", (p["id"],)).fetchone())
+            p["entered"] = bool(db.execute("SELECT 1 FROM draw_entries WHERE person=?", (p["id"],)).fetchone())
         return result
+
+    def display(self):
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            return {**board(db), "revision": self._event(db)[3]}
 
     def _tee_options(
         self, db: sqlite3.Connection, registration: sqlite3.Row, include_later: bool = False
     ) -> list[dict[str, Any]]:
         config, day, now, _ = self._event(db)
-        if registration["status"] != "checked-in" or registration["day"] != day or now >= config["close"]:
+        if registration["status"] != "checked-in" or registration["day"] != day or now < registration["checked_in_at"] or now >= config["close"]:
             return []
         earliest = _ceil_grid(max(now, registration["checked_in_at"] + config["orientation"]), config["grid"])
         modes = ["private", "social"] if registration["preference"] == "flexible" else [registration["preference"]]

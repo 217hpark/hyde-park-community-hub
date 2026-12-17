@@ -8,7 +8,7 @@ Keep the English forest-green demo and $28/hour messaging unchanged. The local b
 - `backend/app.py` owns all reservation commands. Browsers never write reservation state directly.
 - SQLite stores event state, registrations, hashed guest pass tokens, individual participants, groups, room intervals, idempotency results and immutable audit records.
 - Every mutation uses `BEGIN IMMEDIATE`, recomputes authoritative availability and commits all changes or none. A database trigger rejects overlapping half-open room intervals.
-- A temporary local staff bearer token is supplied by environment variable or generated on server start. Guest bearer tokens are random and stored only as SHA-256 hashes. The public API returns only the requesting guest's registration and passport.
+- A temporary local staff bearer token is supplied by environment variable or generated on server start. Registration rows store SHA-256 bearer hashes. A random database-local HMAC key derives a repeatable pass for the same actor and creation command. This permits recovery after a lost response and staff-token rotation. The database and every backup require private storage. Guest snapshots contain only that party’s passport IDs.
 - The demo clock is stored server-side and can be changed only with staff authorization. Audit timestamps come from SQLite UTC time.
 - Local persistence uses `v03/community-hub.sqlite3` by default. Database, WAL and shared-memory files are ignored by Git.
 
@@ -37,11 +37,21 @@ For register, check-in, assign tee time, cancel, mark no-show, release credits, 
 - Backup/restore, retention, privacy notice, staff training and device rehearsal. No real PII in development fixtures.
 
 ## Current local API boundaries
-- Public: health, event configuration and advance registration.
-- Guest pass: own snapshot, check-in, tee options, exact tee confirmation and cancellation.
-- Staff: shared snapshot, trusted demo clock, check-in, full tee options, passport stamps and checkout.
+- Local public endpoints serve health, event configuration, advance registration and a fictional event display. The display contains scores, passport aliases, opt-in winners and announcements.
+- The guest bearer authorizes that party’s snapshot, check-in, tee selection, cancellation and opt-in draw entries. The kiosk performs the same scoped check-in and clears the code.
+- A staff bearer authorizes the shared snapshot, demo clock, check-in, later tee options, stamps, checkout, walk-ins, late arrivals, quota release, no-show review, configuration and event station actions.
 - Guest tee choices are limited to the configured wait target; staff can view later feasible choices after confirming expectations with the guest.
 - Registration quotas and room schedules are shared across browser sessions. No browser-local state is authoritative.
+
+## Reservation and station implementation
+
+The SQLite service evaluates registration, tee, cancellation and attendance commands in a single write transaction. The browser submits party choices and an option key. The server recomputes feasible journeys against the shared room schedule. The original transaction prototype remains an executable model for serialized commands, scoped replay and rollback.
+
+For a walk-in, quota release, late arrival, no-show review or applied settings, the service translates the current database rows into the existing JavaScript event model. It invokes the local Node worker with JSON on stdin while holding the write transaction, validates the decision, and persists the changes. Failure or timeout rolls the command back. This design targets a single local event server. The worker startup and serialized writes need load testing before selecting a production architecture.
+
+Scores require the matching verified challenge. Higher drives and lower pin distances win, recorded in yards. A unique row per passport prevents duplicate rewards, entries and winners. The demo allows one fictional reward after six stamps and a draw among opted-in attendees. These are rehearsal assumptions. SQLite records successful commands with database UTC, event day/minute, role, target and consent fields. Update and delete triggers protect audit rows from application changes.
+
+Configuration, registrations, pass hashes, schedules and stamps from the previous local database remain usable. The schema adds tables and indexes on startup. The new action-and-target replay fingerprint intentionally rejects pre-upgrade idempotency keys. Use a saved pass to check a historical command’s result before initiating a new command.
 
 ## Decisions pending before production
 Database/hosting provider, approved operating budget, production domain, staff identity provider, retention policy, integration with existing paid booking and access-control systems. No paid service or public deployment authorized in this sprint.
