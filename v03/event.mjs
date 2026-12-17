@@ -7,14 +7,29 @@ const integer=n=>Number.isInteger(n);
 export function createState(config=demoConfig){
  capacity(config);
  if(!Array.isArray(config.days)||!config.days.length||new Set(config.days).size!==config.days.length||!integer(config.open)||!integer(config.close)||config.open>=config.close||!integer(config.grid)||config.grid<1||!integer(config.orientation)||config.orientation<0||!integer(config.waitTarget)||config.waitTarget<0||!integer(config.guestLimit)||config.guestLimit<1||!Array.isArray(config.arrivalStarts)||!config.arrivalStarts.length||config.arrivalStarts.some((x,i)=>!integer(x)||x<config.open||x+config.windowMinutes>config.close||(i>0&&x<config.arrivalStarts[i-1]+config.windowMinutes)))fail('Invalid event configuration');
- return {config:copy(config),nextId:1,registrations:[],groups:[]};
+ return {config:copy(config),nextId:1,registrations:[],groups:[],releasedAdvance:[]};
 }
 export function windowUsage(s,day,windowStart){
  const q=capacity(s.config);
  const active=s.registrations.filter(r=>r.day===day&&r.windowStart===windowStart&&!['cancelled','no-show'].includes(r.status));
  const credits=source=>active.filter(r=>r.source===source).reduce((a,r)=>a+r.credits,0);
  const advance=credits('advance'),walkIn=credits('walk-in'),guests=active.reduce((a,r)=>a+r.size,0);
- return {advance,walkIn,guests,advanceLeft:Math.max(0,q.advance-advance),walkInLeft:Math.max(0,q.walkIn-walkIn),guestsLeft:Math.max(0,s.config.guestLimit-guests)};
+ const released=(s.releasedAdvance||[]).some(x=>x.day===day&&x.windowStart===windowStart);
+ const walkInLimit=released?q.groups-advance:q.walkIn;
+ return {advance,walkIn,guests,released,walkInLimit,advanceLeft:released?0:Math.max(0,q.advance-advance),walkInLeft:Math.max(0,walkInLimit-walkIn),guestsLeft:Math.max(0,s.config.guestLimit-guests)};
+}
+// Close new advance registration only for an active window; existing bookings remain protected.
+export function releaseAdvance(s,day,windowStart,now){
+ const c=s.config;
+ if(!c.days.includes(day)||!c.arrivalStarts.includes(windowStart)||!integer(now)||now<windowStart||now>=windowStart+c.windowMinutes)fail('Release is only available during the active arrival window');
+ if(windowUsage(s,day,windowStart).released)return s;
+ const n=copy(s);(n.releasedAdvance??=[]).push({day,windowStart,at:now});return n;
+}
+export function expireNoShows(s,day,now){
+ if(!s.config.days.includes(day)||!integer(now)||now<s.config.open||now>s.config.close)fail('Invalid no-show review time');
+ const n=copy(s);
+ for(const r of n.registrations)if(r.day===day&&r.status==='registered'&&now>=r.windowStart+s.config.windowMinutes)r.status='no-show';
+ return n;
 }
 export function register(s,{day,windowStart,size,preference,source='advance',splitConsent=false,label='Demo guest',estimatedArrival=null}){
  const c=s.config;
@@ -50,7 +65,7 @@ export function lateCheckIn(s,id,now){
 }
 // A planner draft is never applied over existing registrations, even cancelled ones.
 export function applyConfig(s,config){
- if(s.registrations.length||s.groups.length)fail('Reset fictional registrations before applying new event settings');
+ if(s.registrations.length||s.groups.length||s.releasedAdvance?.length)fail('Reset fictional registrations before applying new event settings');
  return createState(config);
 }
 // Forecast estimated arrival counts, keeping flexible arrivals separate rather than guessing.
