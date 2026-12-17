@@ -1,0 +1,6 @@
+v03/*.sqlite3
+v03/*.sqlite3-shm
+v03/*.sqlite3-wal
+__pycache__/
+*.pyc
+.DS_Store
