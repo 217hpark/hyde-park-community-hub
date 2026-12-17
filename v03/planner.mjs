@@ -1,6 +1,6 @@
 // Deterministic scenario planner. Forecast only; never changes registrations.
 import {capacity,planJourney,canJoin} from './engine.mjs';
-import {createState,teeOptions,confirmTee} from './event.mjs';
+import {createState,teeOptions,confirmTee,register,checkIn} from './event.mjs';
 const clone=x=>JSON.parse(JSON.stringify(x));
 export function configure(base,settings){
  const c=clone(base);
@@ -53,4 +53,20 @@ export function simulate(config,parties,{occupied=[],day=config.days[0]}={}){
  }
  const served=rows.filter(r=>r.start!==null),waits=served.map(r=>r.wait);
  return {rows,groups,summary:{parties:rows.length,guests:rows.reduce((a,r)=>a+r.size,0),served:served.length,unserved:rows.length-served.length,overTarget:served.filter(r=>r.wait>config.waitTarget).length,averageWait:waits.length?waits.reduce((a,b)=>a+b,0)/waits.length:null,maxWait:waits.length?Math.max(...waits):null}};
+}
+
+// Local admission: reject without mutation when capacity or forecast target is exceeded.
+export function admitWalkIn(state,{day,size,preference,splitConsent=false},now){
+ const c=state.config;
+ if(!Number.isInteger(now)||!c.days.includes(day))throw Error('Invalid walk-in arrival');
+ const windowStart=c.arrivalStarts.find(w=>w<=now&&now<w+c.windowMinutes);
+ if(windowStart===undefined)throw Error('No active arrival window. Offer another visit.');
+ const r=register(state,{day,windowStart,size,preference,splitConsent,source:'walk-in',estimatedArrival:now});
+ const checked=checkIn(r.state,r.id,now);
+ const before=forecastQueue(state,day,now),after=forecastQueue(checked,day,now);
+ const row=after.find(x=>x.id===r.id);
+ if(!row||row.start===null)throw Error('No feasible remaining journey. Offer another visit.');
+ if(row.wait>c.waitTarget)throw Error('Forecast wait '+row.wait+' min exceeds the '+c.waitTarget+' min target. Offer a later return; no registration created.');
+ if(before.some(b=>b.start!==null&&after.some(a=>a.id===b.id&&(a.start===null||a.start>b.start))))throw Error('Walk-in would delay an existing waiting party.');
+ return {state:checked,id:r.id,forecast:row};
 }
