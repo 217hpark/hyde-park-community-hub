@@ -130,7 +130,8 @@ export function cancel(s,id,now){
  const r=getReg(s,id);
  if(!['registered','checked-in','assigned'].includes(r.status))fail('Cannot cancel this registration');
  if(r.status==='assigned'&&(!integer(now)||s.groups.some(g=>r.groupIds.includes(g.id)&&now>=g.start)))fail('A started journey needs staff assistance');
- const n=copy(s),rr=getReg(n,id);rr.status='cancelled';
+ if(r.checkedInAt!=null&&(!integer(now)||now<r.checkedInAt||now>s.config.close))fail('Invalid cancellation time');
+ const n=copy(s),rr=getReg(n,id);rr.status='cancelled';if(rr.checkedInAt!=null)rr.departedAt=now;
  for(const g of n.groups.filter(g=>rr.groupIds.includes(g.id))){
  g.members=g.members.filter(m=>m.registrationId!==id);g.size=g.members.reduce((a,m)=>a+m.personIds.length,0);
  }
