@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {defaults,capacity,planJourney,canJoin} from './engine.mjs';
+assert.equal(capacity().groups,6);
+assert.equal(capacity().advance,4);
+assert.equal(capacity().walkIn,2);
+assert.throws(()=>capacity({...defaults,stages:[{name:'bad',rooms:[1,1],minutes:15}]}));
+const first=planJourney({start:660,close:960});
+assert.equal(first.length,3);
+assert.equal(first[0].room,1);
+assert.equal(first[2].end,745);
+assert.equal(planJourney({start:900,close:960}),null);
+const second=planJourney({start:660,close:960,occupied:first});
+assert.equal(second[0].room,2);
+assert.equal(planJourney({start:660,close:960,occupied:[...first,...second]}),null);
+assert.equal(canJoin({size:2,private:false,socialConsent:true},{size:2,socialConsent:true}),true);
+assert.equal(canJoin({size:1,private:true,socialConsent:true},{size:1,socialConsent:true}),false);
+assert.equal(canJoin({size:1,private:false,socialConsent:true},{size:1,socialConsent:false}),false);
+console.log('Planning engine checks passed');
