@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createState,register,windowUsage,checkIn,teeOptions,confirmTee,cancel,markNoShow,stamp,demoConfig,lateCheckIn,applyConfig,arrivalForecast} from './event.mjs';
+import {createState,register,windowUsage,checkIn,teeOptions,confirmTee,cancel,markNoShow,stamp,demoConfig,lateCheckIn,applyConfig,arrivalForecast,releaseAdvance,expireNoShows} from './event.mjs';
 const day='2027-01-16',windowStart=780;
 const req={day,windowStart,size:1,preference:'private'};
 let s=createState();
@@ -73,3 +73,29 @@ let full=es;for(let i=0;i<4;i++)full=register(full,{...req,windowStart:900}).sta
 assert.throws(()=>lateCheckIn(full,eta.id,900));
 assert.throws(()=>lateCheckIn(es,eta.id,1020));
 console.log('Arrival estimate and staff settings checks passed');
+
+let rel=register(createState(),req);let rs=rel.state;
+assert.throws(()=>releaseAdvance(rs,day,780,779));
+assert.throws(()=>releaseAdvance(rs,day,780,900));
+assert.equal(windowUsage(rs,day,780).walkInLeft,2);
+rs=releaseAdvance(rs,day,780,780);
+assert.equal(windowUsage(rs,day,780).advanceLeft,0);
+assert.equal(windowUsage(rs,day,780).walkInLeft,5);
+assert.equal(windowUsage(rs,day,900).advanceLeft,4);
+assert.throws(()=>register(rs,req));
+assert.equal(checkIn(rs,rel.id,780).registrations[0].status,'checked-in');
+for(let i=0;i<5;i++)rs=register(rs,{...req,source:'walk-in'}).state;
+assert.throws(()=>register(rs,{...req,source:'walk-in'}));
+assert.equal(windowUsage(rs,day,780).advance+windowUsage(rs,day,780).walkIn,6);
+rs=cancel(rs,rel.id,781);
+assert.equal(windowUsage(rs,day,780).walkInLeft,1);
+assert.equal(releaseAdvance(rs,day,780,781),rs);
+let expired=expireNoShows(rs,day,900);
+assert.equal(expired.registrations.filter(r=>r.status==='no-show').length,5);
+assert.equal(rs.registrations.filter(r=>r.status==='registered').length,5);
+assert.equal(expireNoShows(rs,day,899).registrations.filter(r=>r.status==='no-show').length,0);
+let old=createState();delete old.releasedAdvance;
+assert.equal(windowUsage(old,day,780).walkInLeft,2);
+assert.equal(windowUsage(releaseAdvance(old,day,780,780),day,780).released,true);
+assert.throws(()=>applyConfig(releaseAdvance(old,day,780,780),demoConfig));
+console.log('Release and no-show checks passed');
