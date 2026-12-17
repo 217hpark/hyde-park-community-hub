@@ -1,7 +1,7 @@
 // Demo attendance tracking; not a building occupancy or safety certification.
 export function attendance(s,day,now){
  const regs=s.registrations.filter(r=>r.day===day);
- const present=regs.filter(r=>['checked-in','assigned'].includes(r.status)&&r.checkedInAt<=now&&(r.departedAt==null||r.departedAt>now));
+ const present=regs.filter(r=>Number.isInteger(r.checkedInAt)&&r.checkedInAt<=now&&(r.departedAt==null?['checked-in','assigned'].includes(r.status):r.departedAt>now));
  return {present:present.reduce((a,r)=>a+r.size,0),parties:present.length,departed:regs.filter(r=>r.departedAt!=null&&r.departedAt<=now).reduce((a,r)=>a+r.size,0),limit:s.config.occupancyLimit??null};
 }
 export function depart(s,id,now){
