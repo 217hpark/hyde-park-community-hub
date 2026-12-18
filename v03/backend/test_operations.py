@@ -134,6 +134,22 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(len(board["announcements"]), 1)
         self.assertNotIn("guestToken", json.dumps(board))
 
+    def test_public_export_contains_only_fixture_pages_and_static_assets(self):
+        from v03.backend.export_meeting import export
+        output = self.path.parent / "public"
+        export(output)
+        self.assertEqual({p.name for p in output.iterdir()}, {
+            "index.html", "navigation.js", "preview.css", "demo.css", "Montserrat.ttf", "Montserrat-OFL.txt",
+        })
+        page = (output / "index.html").read_text()
+        self.assertEqual(page.count('data-panel="'), 10)
+        for value in ["248.5 yd", "9 in", "Registration is closed", 'href="#rewards"']:
+            self.assertIn(value, page)
+        for value in ["<form", "/api/", "guestToken", "Authorization", "127.0.0.1"]:
+            self.assertNotIn(value, page)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            export(output)
+
     def test_backup_restores_event_passes_and_retries(self):
         first = self.register()
         backup = self.path.with_name("backup.sqlite3")

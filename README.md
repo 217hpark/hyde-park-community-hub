@@ -1,5 +1,11 @@
 # Hyde Park Community Hub
 
+## Public meeting demo
+
+[Open the public Community Hub](https://hyde-park-lethbridge-community-demo.illeststudio.chatgpt.site) or [go straight to the leaderboard](https://hyde-park-lethbridge-community-demo.illeststudio.chatgpt.site/#leaderboard). The ten linked views use the fictional opening group. A visitor can explore passports, room assignments, standings, rewards and the staff walkthrough without signing in. This is a read-only snapshot.
+
+To reproduce the static bundle, run `python3 -m v03.backend.export_meeting /path/to/empty-directory` from this repository with Node on PATH (or `HP_NODE` set). The exporter creates a fresh temporary fixture and writes HTML, navigation, styles, Montserrat and its licence. The local interactive rehearsal below remains a separate service.
+
 ## Meeting walkthrough
 
 Start the populated meeting demo in its own terminal. It uses a fresh temporary SQLite database and three fictional golfers. The existing reservation database stays available on its original port.
